@@ -1,0 +1,14 @@
+# Exact versions matching the project virtualenv (Python 3.12).
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+pydantic==2.14.4
+pydantic-settings==2.16.3
+python-multipart==0.0.34
+numpy==1.26.4
+pandas==2.2.3
+scikit-learn==1.6.0
+joblib==1.6.0
+mediapipe==0.10.21
+opencv-python==4.11.0.86
+gTTS==2.5.4
+httpx==0.29.0
