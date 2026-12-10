@@ -4,10 +4,9 @@ import {
   HandLandmarker,
 } from "@mediapipe/tasks-vision";
 
-const WASM_BASE =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm";
-const MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+// Served from frontend/public/vendor/mediapipe (no CDN at runtime).
+const WASM_BASE = "/vendor/mediapipe/wasm";
+const MODEL_URL = "/vendor/mediapipe/models/hand_landmarker.task";
 
 interface UseHandLandmarkerResult {
   landmarker: HandLandmarker | null;
