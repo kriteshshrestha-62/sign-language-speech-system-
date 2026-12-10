@@ -21,6 +21,7 @@ ml/models/*.keras
 ml/archive/**/*.pkl
 ml/archive/**/*.joblib
 ml/outputs/
+ml/exports/
 
 # Node / frontend
 node_modules/
