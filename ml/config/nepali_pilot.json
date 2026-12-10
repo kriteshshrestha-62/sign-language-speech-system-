@@ -1,0 +1,10 @@
+{
+  "labels": ["अ", "आ", "इ", "क", "ख"],
+  "dataset_path": "ml/datasets/nepali_pilot.csv",
+  "meta_path": "ml/datasets/nepali_pilot_meta.csv",
+  "hand_model_path": "frontend/public/vendor/mediapipe/models/hand_landmarker.task",
+  "font_candidates": [
+    "/Library/Fonts/Arial Unicode.ttf",
+    "C:/Windows/Fonts/Nirmala.ttf"
+  ]
+}
