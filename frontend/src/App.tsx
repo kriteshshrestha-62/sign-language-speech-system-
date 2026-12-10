@@ -35,6 +35,8 @@ export default function App() {
   const [modelStatus, setModelStatus] = useState<ModelStatus | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [trackingError, setTrackingError] = useState<string | null>(null);
 
   useEffect(() => {
     fetchModelStatus()
@@ -88,24 +90,35 @@ export default function App() {
   );
 
   useEffect(() => {
+    // Same StrictMode pattern as the tracker: a stream that resolves after cleanup
+    // is stopped right away, so only one camera stream stays open.
+    let cancelled = false;
     let stream: MediaStream | null = null;
 
     (async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        const acquired = await navigator.mediaDevices.getUserMedia({
           video: { width: 1280, height: 720 },
         });
+        if (cancelled) {
+          acquired.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = acquired;
         if (videoRef.current) {
-          videoRef.current.srcObject = stream;
+          videoRef.current.srcObject = acquired;
           await videoRef.current.play();
         }
       } catch (err) {
-        setBackendError(`Camera access failed: ${String(err)}`);
+        if (!cancelled) setCameraError(`Camera access failed: ${String(err)}`);
       }
     })();
 
     return () => {
+      cancelled = true;
       stream?.getTracks().forEach((track) => track.stop());
+      stream = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
     };
   }, []);
 
@@ -121,9 +134,17 @@ export default function App() {
           canvas.height = video.videoHeight;
         }
 
-        const result = landmarker.detectForVideo(video, performance.now());
+        let result: ReturnType<HandLandmarker["detectForVideo"]> | null = null;
+        try {
+          result = landmarker.detectForVideo(video, performance.now());
+          // Clear a previous frame error once a frame succeeds again.
+          setTrackingError(null);
+        } catch (err) {
+          // A failed frame must not stop the loop; report it and try the next frame.
+          setTrackingError(`Hand tracking error: ${String(err)}`);
+        }
         const ctx = canvas.getContext("2d");
-        if (ctx) {
+        if (result && ctx) {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           const hand = result.landmarks?.[0];
           if (hand) {
@@ -201,6 +222,8 @@ export default function App() {
       {landmarkerError && (
         <div className="banner error">Tracker failed to load: {landmarkerError}</div>
       )}
+      {cameraError && <div className="banner error">{cameraError}</div>}
+      {trackingError && <div className="banner error">{trackingError}</div>}
       {backendError && <div className="banner error">{backendError}</div>}
 
       <main>

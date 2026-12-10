@@ -18,26 +18,36 @@ export function useHandLandmarker(): UseHandLandmarkerResult {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
+    // StrictMode runs effects twice. `cancelled` is set by cleanup, which can run
+    // before createFromOptions resolves; an instance created after cleanup is
+    // closed immediately so it is never leaked.
+    let cancelled = false;
     let instance: HandLandmarker | null = null;
 
     (async () => {
       try {
         const fileset = await FilesetResolver.forVisionTasks(WASM_BASE);
-        instance = await HandLandmarker.createFromOptions(fileset, {
+        const created = await HandLandmarker.createFromOptions(fileset, {
           baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
           runningMode: "VIDEO",
           numHands: 1,
         });
-        if (active) setLandmarker(instance);
+        if (cancelled) {
+          created.close();
+          return;
+        }
+        instance = created;
+        setLandmarker(created);
       } catch (err) {
-        if (active) setError(String(err));
+        if (!cancelled) setError(String(err));
       }
     })();
 
     return () => {
-      active = false;
+      cancelled = true;
       instance?.close();
+      instance = null;
+      setLandmarker(null);
     };
   }, []);
 
