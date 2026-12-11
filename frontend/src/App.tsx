@@ -4,20 +4,16 @@ import {
   HandLandmarker,
 } from "@mediapipe/tasks-vision";
 
-import {
-  fetchModelStatus,
-  predictLandmarks,
-  speak,
-  type ModelStatus,
-  type PredictResponse,
-} from "./api";
+import { speak } from "./api";
 import { useHandLandmarker } from "./hooks/useHandLandmarker";
-
-const PREDICT_INTERVAL_MS = 150;
-const STABLE_WINDOW = 8;
+import { PREDICT_INTERVAL_MS, STABLE_WINDOW } from "./recognition/config";
+import { flattenHand, type Landmark } from "./recognition/landmarks";
+import type { PredictResponse } from "./recognition/recognizer";
+import { useLocalModel } from "./recognition/useLocalModel";
 
 export default function App() {
   const { landmarker, error: landmarkerError } = useHandLandmarker();
+  const { state: modelState, recognizer } = useLocalModel();
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -26,21 +22,16 @@ export default function App() {
   const stableRef = useRef<string>("-");
   const lastAppendedRef = useRef<string>("");
   const lastSentRef = useRef<number>(0);
-  const inFlightRef = useRef(false);
 
   const [prediction, setPrediction] = useState<PredictResponse | null>(null);
   const [stable, setStable] = useState<string>("-");
   const [word, setWord] = useState<string>("");
   const [words, setWords] = useState<string[]>([]);
-  const [modelStatus, setModelStatus] = useState<ModelStatus | null>(null);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [speaking, setSpeaking] = useState(false);
-
-  useEffect(() => {
-    fetchModelStatus()
-      .then(setModelStatus)
-      .catch((err) => setBackendError(String(err)));
-  }, []);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [trackingError, setTrackingError] = useState<string | null>(null);
+  const [predictionError, setPredictionError] = useState<string | null>(null);
 
   const recordStable = useCallback((label: string) => {
     const history = historyRef.current;
@@ -62,50 +53,56 @@ export default function App() {
   }, []);
 
   const handleLandmarks = useCallback(
-    (flat: number[]) => {
+    (hand: ArrayLike<Landmark>) => {
+      // No model loaded (missing or invalid): nothing to predict.
+      if (!recognizer) return;
       const now = performance.now();
-      if (inFlightRef.current || now - lastSentRef.current < PREDICT_INTERVAL_MS) {
-        return;
-      }
+      if (now - lastSentRef.current < PREDICT_INTERVAL_MS) return;
       lastSentRef.current = now;
-      inFlightRef.current = true;
 
-      predictLandmarks(flat)
-        .then((p) => {
-          setPrediction(p);
-          setBackendError(null);
-          if (p.confident) recordStable(p.label);
-        })
-        .catch((err) => {
-          setPrediction(null);
-          setBackendError(String(err.message ?? err));
-        })
-        .finally(() => {
-          inFlightRef.current = false;
-        });
+      try {
+        const p = recognizer.predict(flattenHand(hand));
+        setPrediction(p);
+        setPredictionError(null);
+        if (p.confident) recordStable(p.label);
+      } catch (err) {
+        setPrediction(null);
+        setPredictionError(`Prediction error: ${String(err)}`);
+      }
     },
-    [recordStable],
+    [recognizer, recordStable],
   );
 
   useEffect(() => {
+    // Same StrictMode pattern as the tracker: a stream that resolves after cleanup
+    // is stopped right away, so only one camera stream stays open.
+    let cancelled = false;
     let stream: MediaStream | null = null;
 
     (async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        const acquired = await navigator.mediaDevices.getUserMedia({
           video: { width: 1280, height: 720 },
         });
+        if (cancelled) {
+          acquired.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = acquired;
         if (videoRef.current) {
-          videoRef.current.srcObject = stream;
+          videoRef.current.srcObject = acquired;
           await videoRef.current.play();
         }
       } catch (err) {
-        setBackendError(`Camera access failed: ${String(err)}`);
+        if (!cancelled) setCameraError(`Camera access failed: ${String(err)}`);
       }
     })();
 
     return () => {
+      cancelled = true;
       stream?.getTracks().forEach((track) => track.stop());
+      stream = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
     };
   }, []);
 
@@ -121,9 +118,17 @@ export default function App() {
           canvas.height = video.videoHeight;
         }
 
-        const result = landmarker.detectForVideo(video, performance.now());
+        let result: ReturnType<HandLandmarker["detectForVideo"]> | null = null;
+        try {
+          result = landmarker.detectForVideo(video, performance.now());
+          // Clear a previous frame error once a frame succeeds again.
+          setTrackingError(null);
+        } catch (err) {
+          // A failed frame must not stop the loop; report it and try the next frame.
+          setTrackingError(`Hand tracking error: ${String(err)}`);
+        }
         const ctx = canvas.getContext("2d");
-        if (ctx) {
+        if (result && ctx) {
           ctx.clearRect(0, 0, canvas.width, canvas.height);
           const hand = result.landmarks?.[0];
           if (hand) {
@@ -134,9 +139,7 @@ export default function App() {
             });
             drawing.drawLandmarks(hand, { color: "#ff4d6d", lineWidth: 1 });
 
-            const flat: number[] = [];
-            for (const lm of hand) flat.push(lm.x, lm.y, lm.z);
-            handleLandmarks(flat);
+            handleLandmarks(hand);
           } else {
             setPrediction(null);
           }
@@ -184,14 +187,21 @@ export default function App() {
 
   const sentence = [...words, word].filter(Boolean).join(" ");
 
+  const modelChip =
+    modelState.status === "ready"
+      ? { className: "chip ok", text: `loaded (${modelState.labels.length} labels)` }
+      : modelState.status === "missing"
+        ? { className: "chip bad", text: "not trained" }
+        : modelState.status === "error"
+          ? { className: "chip bad", text: "error" }
+          : { className: "chip", text: "loading..." };
+
   return (
     <div className="app">
       <header>
         <h1>Sign Language to Speech</h1>
         <div className="chips">
-          <span className={modelStatus?.loaded ? "chip ok" : "chip bad"}>
-            Model: {modelStatus?.loaded ? `loaded (${modelStatus.labels.length} labels)` : "not trained"}
-          </span>
+          <span className={modelChip.className}>Model: {modelChip.text}</span>
           <span className={landmarker ? "chip ok" : "chip"}>
             Camera tracker: {landmarker ? "ready" : "loading..."}
           </span>
@@ -201,6 +211,12 @@ export default function App() {
       {landmarkerError && (
         <div className="banner error">Tracker failed to load: {landmarkerError}</div>
       )}
+      {cameraError && <div className="banner error">{cameraError}</div>}
+      {trackingError && <div className="banner error">{trackingError}</div>}
+      {modelState.status === "error" && (
+        <div className="banner error">Model error: {modelState.message}</div>
+      )}
+      {predictionError && <div className="banner error">{predictionError}</div>}
       {backendError && <div className="banner error">{backendError}</div>}
 
       <main>

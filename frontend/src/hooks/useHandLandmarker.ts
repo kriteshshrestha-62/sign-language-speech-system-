@@ -4,10 +4,9 @@ import {
   HandLandmarker,
 } from "@mediapipe/tasks-vision";
 
-const WASM_BASE =
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm";
-const MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+// Served from frontend/public/vendor/mediapipe (no CDN at runtime).
+const WASM_BASE = "/vendor/mediapipe/wasm";
+const MODEL_URL = "/vendor/mediapipe/models/hand_landmarker.task";
 
 interface UseHandLandmarkerResult {
   landmarker: HandLandmarker | null;
@@ -19,26 +18,36 @@ export function useHandLandmarker(): UseHandLandmarkerResult {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    let active = true;
+    // StrictMode runs effects twice. `cancelled` is set by cleanup, which can run
+    // before createFromOptions resolves; an instance created after cleanup is
+    // closed immediately so it is never leaked.
+    let cancelled = false;
     let instance: HandLandmarker | null = null;
 
     (async () => {
       try {
         const fileset = await FilesetResolver.forVisionTasks(WASM_BASE);
-        instance = await HandLandmarker.createFromOptions(fileset, {
+        const created = await HandLandmarker.createFromOptions(fileset, {
           baseOptions: { modelAssetPath: MODEL_URL, delegate: "GPU" },
           runningMode: "VIDEO",
           numHands: 1,
         });
-        if (active) setLandmarker(instance);
+        if (cancelled) {
+          created.close();
+          return;
+        }
+        instance = created;
+        setLandmarker(created);
       } catch (err) {
-        if (active) setError(String(err));
+        if (!cancelled) setError(String(err));
       }
     })();
 
     return () => {
-      active = false;
+      cancelled = true;
       instance?.close();
+      instance = null;
+      setLandmarker(null);
     };
   }, []);
 

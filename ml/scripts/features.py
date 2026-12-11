@@ -13,9 +13,26 @@ FEATURE_COUNT = NUM_LANDMARKS * 3
 
 
 def extract_landmarks(hand_landmarks) -> list[float]:
-    """Flatten a MediaPipe hand into [x0, y0, z0, x1, y1, z1, ...]."""
+    """Flatten a legacy `mp.solutions.hands` hand into [x0, y0, z0, x1, ...]."""
     features: list[float] = []
     for point in hand_landmarks.landmark:
+        features.extend((point.x, point.y, point.z))
+    return features
+
+
+def extract_landmarks_from_tasks(hand_landmarks) -> list[float]:
+    """Flatten one hand from the MediaPipe Tasks API result.
+
+    `hand_landmarks` is the list of 21 NormalizedLandmark objects for a single
+    hand (`result.hand_landmarks[0]`). The output order and values match the
+    browser code `for (const lm of hand) flat.push(lm.x, lm.y, lm.z)`.
+    """
+    if len(hand_landmarks) != NUM_LANDMARKS:
+        raise ValueError(
+            f"Expected {NUM_LANDMARKS} landmarks, got {len(hand_landmarks)}"
+        )
+    features: list[float] = []
+    for point in hand_landmarks:
         features.extend((point.x, point.y, point.z))
     return features
 

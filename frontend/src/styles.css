@@ -87,6 +87,9 @@ main {
   width: 100%;
   height: 100%;
   object-fit: contain;
+  /* Display-only mirror (selfie view). Landmarks are computed from the
+     unflipped video frame, so this does not change the feature values. */
+  transform: scaleX(-1);
 }
 
 .panel {
