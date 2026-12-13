@@ -2,7 +2,11 @@
 
 Usage (from anywhere):
     python ml/scripts/train_model.py
+    python ml/scripts/train_model.py --config PATH
     python ml/scripts/train_model.py --dataset PATH --model-dir PATH
+
+By default the dataset path, model directory and label set come from
+ml/config/nepali_pilot.json. Explicit --dataset/--model-dir flags override it.
 
 Outputs (written to the model dir):
     sign_model.pkl        trained scikit-learn classifier
@@ -24,11 +28,12 @@ from sklearn.metrics import accuracy_score, classification_report, confusion_mat
 from sklearn.model_selection import cross_val_score, train_test_split
 from sklearn.preprocessing import LabelEncoder
 
-ROOT = Path(__file__).resolve().parents[2]
-DATASET_PATH = ROOT / "ml" / "datasets" / "nsl_alphabets.csv"
-MODEL_DIR = ROOT / "ml" / "models"
-MODEL_PATH = MODEL_DIR / "sign_model.pkl"
-ENCODER_PATH = MODEL_DIR / "label_encoder.pkl"
+from project_config import (
+    CONFIG_PATH,
+    dataset_path as config_dataset_path,
+    load_config,
+    model_dir as config_model_dir,
+)
 
 MIN_SAMPLES_PER_CLASS = 20
 
@@ -134,21 +139,31 @@ def train(dataset_path: Path, model_dir: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--config",
+        type=Path,
+        default=CONFIG_PATH,
+        help="Pilot config with dataset_path/model_dir (default: ml/config/nepali_pilot.json)",
+    )
+    parser.add_argument(
         "--dataset",
         type=Path,
-        default=DATASET_PATH,
-        help="Path to the landmark CSV (default: ml/datasets/nsl_alphabets.csv)",
+        default=None,
+        help="Override the landmark CSV path from the config",
     )
     parser.add_argument(
         "--model-dir",
         type=Path,
-        default=MODEL_DIR,
-        help="Directory for sign_model.pkl / label_encoder.pkl (default: ml/models)",
+        default=None,
+        help="Override the output directory from the config",
     )
     args = parser.parse_args()
 
+    cfg = load_config(args.config)
     try:
-        train(args.dataset, args.model_dir)
+        train(
+            config_dataset_path(cfg, args.dataset),
+            config_model_dir(cfg, args.model_dir),
+        )
     except (FileNotFoundError, ValueError) as exc:
         print(f"Training aborted: {exc}", file=sys.stderr)
         sys.exit(1)

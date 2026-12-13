@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "esbuild scripts/recognition-test.ts --bundle --platform=node --outfile=/tmp/recognition-test.cjs && node /tmp/recognition-test.cjs",
+    "test:parity": "esbuild scripts/parity-check.ts --bundle --platform=node --outfile=/tmp/parity-check.cjs && node /tmp/parity-check.cjs public/model/forest.json ../ml/exports/models/parity_fixtures.json"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^0.10.21",

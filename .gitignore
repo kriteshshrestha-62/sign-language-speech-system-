@@ -28,6 +28,7 @@ node_modules/
 dist/
 build/
 .vite/
+frontend/public/model/*.json
 
 # OS / editor
 .DS_Store

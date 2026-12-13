@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     feature_count: int = 63
     confidence_threshold: float = 0.6
 
-    tts_lang: str = "en"
+    tts_lang: str = "ne"
     tts_slow: bool = False
 
     cors_origins: list[str] = [

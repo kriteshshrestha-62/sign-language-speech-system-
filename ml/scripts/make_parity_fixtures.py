@@ -23,7 +23,13 @@ from pathlib import Path
 import joblib
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
+from project_config import (
+    CONFIG_PATH,
+    dataset_path as config_dataset_path,
+    load_config,
+    model_dir as config_model_dir,
+)
+
 N_FEATURES = 63
 
 
@@ -130,18 +136,22 @@ def reference_output(model, x: list[float]) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model-dir", type=Path, default=ROOT / "ml" / "models")
-    parser.add_argument("--dataset", type=Path, default=ROOT / "ml" / "datasets" / "nsl_alphabets.csv")
+    parser.add_argument("--config", type=Path, default=CONFIG_PATH)
+    parser.add_argument("--model-dir", type=Path, default=None)
+    parser.add_argument("--dataset", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)
 
-    out = args.out or (ROOT / "ml" / "exports" / args.model_dir.name / "parity_fixtures.json")
-    model = joblib.load(args.model_dir / "sign_model.pkl")
-    encoder = joblib.load(args.model_dir / "label_encoder.pkl")
+    cfg = load_config(args.config)
+    model_path_dir = config_model_dir(cfg, args.model_dir)
+    dataset = config_dataset_path(cfg, args.dataset)
+    out = args.out or (model_path_dir.parent / "exports" / model_path_dir.name / "parity_fixtures.json")
+    model = joblib.load(model_path_dir / "sign_model.pkl")
+    encoder = joblib.load(model_path_dir / "label_encoder.pkl")
     classes = [str(c) for c in encoder.classes_]
 
     cases = []
-    for name, x in build_samples(model, args.dataset):
+    for name, x in build_samples(model, dataset):
         ref = reference_output(model, x)
         cases.append({
             "name": name,

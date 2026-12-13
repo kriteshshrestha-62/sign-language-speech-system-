@@ -4,8 +4,13 @@ The browser evaluates the forest with a small JavaScript tree walker
 (frontend/src/ml/forest.ts). This script converts the scikit-learn model into
 flat per-tree arrays and checks the result against scikit-learn before saving.
 
+By default the model is read from and written to the paths in
+ml/config/nepali_pilot.json, and the JSON lands in frontend/public/model/forest.json
+so the Vite app can load it directly.
+
 Usage:
     ml/.venv/bin/python ml/scripts/export_browser_model.py
+    ml/.venv/bin/python ml/scripts/export_browser_model.py --config PATH
     ml/.venv/bin/python ml/scripts/export_browser_model.py --model-dir PATH --out PATH
 
 Output format "rf-json-v1":
@@ -28,7 +33,13 @@ import joblib
 import numpy as np
 import sklearn
 
-ROOT = Path(__file__).resolve().parents[2]
+from project_config import (
+    CONFIG_PATH,
+    export_path as config_export_path,
+    load_config,
+    model_dir as config_model_dir,
+)
+
 FORMAT = "rf-json-v1"
 
 
@@ -102,15 +113,33 @@ def self_check(forest: dict, model, samples: np.ndarray) -> float:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--model-dir", type=Path, default=ROOT / "ml" / "models")
-    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=CONFIG_PATH,
+        help="Pilot config with model_dir/export_path (default: ml/config/nepali_pilot.json)",
+    )
+    parser.add_argument(
+        "--model-dir",
+        type=Path,
+        default=None,
+        help="Override the model directory from the config",
+    )
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="Override the output JSON path from the config",
+    )
     args = parser.parse_args(argv)
 
-    model_path = args.model_dir / "sign_model.pkl"
-    encoder_path = args.model_dir / "label_encoder.pkl"
-    out = args.out or (ROOT / "ml" / "exports" / args.model_dir.name / "forest.json")
+    cfg = load_config(args.config)
+    model_path_dir = config_model_dir(cfg, args.model_dir)
+    out = config_export_path(cfg, args.out)
+    model_path = model_path_dir / "sign_model.pkl"
+    encoder_path = model_path_dir / "label_encoder.pkl"
     if not model_path.exists() or not encoder_path.exists():
-        print(f"Model files missing in {args.model_dir}", file=sys.stderr)
+        print(f"Model files missing in {model_path_dir}", file=sys.stderr)
         return 1
 
     model = joblib.load(model_path)
