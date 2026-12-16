@@ -45,6 +45,8 @@ export interface Prediction {
   label: string;
   index: number;
   confidence: number;
+  secondConfidence: number;
+  margin: number;
   proba: Float64Array;
 }
 
@@ -125,10 +127,17 @@ export function predict(forest: Forest, features: ArrayLike<number>): Prediction
   for (let c = 1; c < proba.length; c++) {
     if (proba[c] > proba[best]) best = c;
   }
+  let second = 0;
+  for (let c = 0; c < proba.length; c++) {
+    if (c !== best && proba[c] > second) second = proba[c];
+  }
+  const confidence = proba[best];
   return {
     label: forest.classes[best],
     index: best,
-    confidence: proba[best],
+    confidence,
+    secondConfidence: second,
+    margin: confidence - second,
     proba,
   };
 }

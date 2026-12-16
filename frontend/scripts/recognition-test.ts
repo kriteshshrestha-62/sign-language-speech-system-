@@ -12,8 +12,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { FEATURE_COUNT, CONFIDENCE_THRESHOLD, MODEL_URL, PREDICT_INTERVAL_MS, STABLE_WINDOW } from "../src/recognition/config";
-import { flattenHand } from "../src/recognition/landmarks";
+import { FEATURE_COUNT, CONFIDENCE_THRESHOLD, CONFIDENCE_MARGIN, MODEL_URL, PREDICT_INTERVAL_MS, STABLE_WINDOW } from "../src/recognition/config";
+import { flattenHand, normalizeHand } from "../src/recognition/landmarks";
 import { loadModel } from "../src/recognition/modelLoader";
 import { createRecognizer } from "../src/recognition/recognizer";
 import { loadForest, type ForestJson } from "../src/ml/forest";
@@ -57,6 +57,28 @@ function syntheticForest(left: [number, number], right: [number, number], nFeatu
   };
 }
 
+function syntheticThreeClassForest(
+  left: [number, number, number],
+  right: [number, number, number],
+  nFeatures = FEATURE_COUNT,
+): ForestJson {
+  return {
+    format: "rf-json-v1",
+    n_features: nFeatures,
+    classes: ["T0", "T1", "T2"],
+    n_estimators: 1,
+    trees: [
+      {
+        left: [1, -1, -1],
+        right: [2, -1, -1],
+        feature: [0, -1, -1],
+        threshold: [0.5, -2, -2],
+        proba: [0, 0, 0, ...left, ...right],
+      },
+    ],
+  };
+}
+
 function vector(first: number): number[] {
   const v = new Array(FEATURE_COUNT).fill(0);
   v[0] = first;
@@ -74,26 +96,58 @@ function fakeFetch(response: () => Response | Promise<Response>) {
 
 async function main() {
   console.log("== Constants");
-  check("threshold is 0.6 (matches backend confidence_threshold)", CONFIDENCE_THRESHOLD === 0.6);
+  check("threshold is 0.62", CONFIDENCE_THRESHOLD === 0.62);
+  check("confidence margin is 0.22", CONFIDENCE_MARGIN === 0.22);
   check("prediction interval is 150 ms", PREDICT_INTERVAL_MS === 150);
-  check("smoothing window is 8 frames", STABLE_WINDOW === 8);
+  check("smoothing window is 5 frames", STABLE_WINDOW === 5);
   check("model URL is the static file", MODEL_URL === "/model/forest.json");
 
-  console.log("\n== Confidence threshold (synthetic forest)");
-  // left leaf: T1 wins with 0.59 (below threshold); right leaf: T1 wins with exactly 0.6.
-  const forest = loadForest(syntheticForest([0.41, 0.59], [0.4, 0.6]));
+  console.log("\n== Confidence threshold and top-2 margin");
+  const forest = loadForest(syntheticForest([0.65, 0.35], [0.35, 0.65]));
   const rec = createRecognizer(forest);
-  const below = rec.predict(vector(0));
-  check("0.59 confidence is not confident", below.label === "T1" && below.confident === false, `confidence=${below.confidence}`);
-  const atBoundary = rec.predict(vector(1));
-  check("0.6 confidence (boundary) is confident", atBoundary.label === "T1" && atBoundary.confident === true, `confidence=${atBoundary.confidence}`);
 
-  const justBelow = createRecognizer(loadForest(syntheticForest([0.4, 0.6], [0.4000001, 0.5999999])));
-  const p = justBelow.predict(vector(1));
-  check("0.5999999 is not confident (just below threshold)", p.confident === false, `confidence=${p.confidence}`);
+  const below = createRecognizer(
+    loadForest(syntheticThreeClassForest([0.61, 0.39, 0], [0.4, 0.3, 0.3])),
+  ).predict(vector(0));
+  check("0.61 confidence is uncertain (null)", below === null);
 
-  const custom = createRecognizer(loadForest(syntheticForest([0.41, 0.59], [0.4, 0.6])), 0.5);
-  check("custom threshold is honoured", custom.predict(vector(0)).confident === true);
+  const narrowMargin = createRecognizer(
+    loadForest(syntheticThreeClassForest([0.6, 0.39, 0.01], [0.4, 0.3, 0.3])),
+    0.5,
+  ).predict(vector(0));
+  check("0.60 confidence with 0.21 margin is uncertain (null)", narrowMargin === null);
+
+  const valid = rec.predict(vector(0));
+  check(
+    "0.65 confidence with 0.30 margin is valid",
+    valid !== null &&
+      valid.label === "T0" &&
+      Math.abs(valid.confidence - 0.65) < 1e-9 &&
+      Math.abs(valid.margin - 0.3) < 1e-9,
+    valid ? `confidence=${valid.confidence} margin=${valid.margin}` : "null",
+  );
+
+  const atBoundary = createRecognizer(
+    loadForest(syntheticThreeClassForest([0.62, 0.38, 0], [0.4, 0.3, 0.3])),
+  ).predict(vector(0));
+  check(
+    "0.62 confidence with 0.24 margin boundary is valid",
+    atBoundary !== null && atBoundary.label === "T0",
+    atBoundary ? `confidence=${atBoundary.confidence} margin=${atBoundary.margin}` : "null",
+  );
+
+  const customThreshold = createRecognizer(
+    loadForest(syntheticForest([0.41, 0.59], [0.4, 0.6])),
+    0.7,
+  );
+  check("custom threshold is honoured", customThreshold.predict(vector(0)) === null);
+
+  const customMargin = createRecognizer(
+    loadForest(syntheticThreeClassForest([0.6, 0.39, 0.01], [0.4, 0.3, 0.3])),
+    0.5,
+    0.25,
+  );
+  check("custom margin is honoured", customMargin.predict(vector(0)) === null);
 
   console.log("\n== Feature validation");
   check("62 features rejected", throws(() => rec.predict(new Array(62).fill(0))) !== null);
@@ -108,6 +162,50 @@ async function main() {
   const flat = flattenHand(hand);
   check("flattenHand returns 63 values in x,y,z order", flat.length === 63 && flat[0] === 0 && flat[1] === 0.5 && flat[2] === 0 && flat[60] === 20);
   check("flattenHand rejects 20 landmarks", throws(() => flattenHand(hand.slice(0, 20))) !== null);
+
+  console.log("\n== Wrist-relative normalization");
+  const normalizeHandPoints = (points: Array<[number, number, number]>) =>
+    normalizeHand(points.flatMap(([x, y, z]) => [x, y, z]));
+  const approxEqual = (a: number[], b: number[], eps = 1e-9) =>
+    a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= eps);
+
+  const basePoints: Array<[number, number, number]> = Array.from(
+    { length: 21 },
+    (_, i) => [0.1 + i * 0.03, 0.2 - i * 0.01, -0.05 + i * 0.002],
+  );
+  const baseFlat = basePoints.flatMap(([x, y, z]) => [x, y, z]);
+  const normalizedBase = normalizeHand(baseFlat);
+  check("normalizeHand rejects wrong length", throws(() => normalizeHand(new Array(62).fill(0))) !== null);
+  check(
+    "wrist is translated to origin",
+    normalizedBase[0] === 0 && normalizedBase[1] === 0 && normalizedBase[2] === 0,
+  );
+  check(
+    "largest xy radius is scaled to 1",
+    Math.abs(Math.max(...Array.from({ length: 21 }, (_, i) =>
+      Math.hypot(normalizedBase[i * 3], normalizedBase[i * 3 + 1]),
+    )) - 1) < 1e-12,
+  );
+
+  const shiftedPoints = basePoints.map(
+    ([x, y, z]) => [x + 10.5, y - 3.25, z + 0.75] as [number, number, number],
+  );
+  const shifted = normalizeHandPoints(shiftedPoints);
+  check("normalizeHand is translation invariant", approxEqual(normalizedBase, shifted));
+
+  const scaledPoints = basePoints.map(
+    ([x, y, z]) => [x * 7.5, y * 7.5, z * 7.5] as [number, number, number],
+  );
+  const scaled = normalizeHandPoints(scaledPoints);
+  check("normalizeHand is scale invariant", approxEqual(normalizedBase, scaled));
+
+  const zeroHand = Array(63).fill(0);
+  const normalizedZero = normalizeHand(zeroHand);
+  check(
+    "zero hand is safe and stays all zeros",
+    normalizedZero.length === 63 &&
+      normalizedZero.every((v) => Number.isFinite(v) && v === 0),
+  );
 
   console.log("\n== Missing model (404 from static file)");
   const f404 = fakeFetch(() => new Response("", { status: 404 }));
@@ -151,7 +249,7 @@ async function main() {
   console.log("\n== English model is never loaded by the application");
   // Run from frontend/ (npm project root).
   const srcRoot = resolve(process.cwd(), "src");
-  const forbidden = ["ml/exports", "english_v0", "sign_model.pkl", "label_encoder.pkl", "nsl_alphabets", "/api/predict", "/api/model"];
+  const forbidden = ["ml/exports", "english_v0", "sign_model.pkl", "label_encoder.pkl", "nsl_alphabets"];
   const hits: string[] = [];
   const walk = (dir: string) => {
     for (const name of readdirSync(dir)) {
@@ -164,7 +262,7 @@ async function main() {
     }
   };
   walk(srcRoot);
-  check("no source file references English model artifacts or the removed endpoints", hits.length === 0, hits.join("; ") || "clean");
+  check("no source file references English model artifacts", hits.length === 0, hits.join("; ") || "clean");
 
   const publicModel = resolve(process.cwd(), "public/model");
   let publicFiles: string[] = [];

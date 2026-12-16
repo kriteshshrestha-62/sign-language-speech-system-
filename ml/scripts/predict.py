@@ -20,7 +20,7 @@ import cv2
 import joblib
 import numpy as np
 
-from features import extract_landmarks_from_tasks
+from features import extract_landmarks_from_tasks, normalize_landmarks
 from hand_tracker import HandTracker
 from project_config import (
     CONFIG_PATH,
@@ -71,7 +71,9 @@ def run(args: argparse.Namespace) -> None:
             predicted_label = "-"
             confidence = 0.0
             if len(hands) == 1:
-                features = extract_landmarks_from_tasks(hands[0])
+                features = normalize_landmarks(
+                    extract_landmarks_from_tasks(hands[0])
+                )
                 proba = model.predict_proba([features])[0]
                 best = int(np.argmax(proba))
                 confidence = float(proba[best])

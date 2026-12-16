@@ -28,6 +28,7 @@ from sklearn.metrics import accuracy_score, classification_report, confusion_mat
 from sklearn.model_selection import cross_val_score, train_test_split
 from sklearn.preprocessing import LabelEncoder
 
+from features import normalize_landmarks
 from project_config import (
     CONFIG_PATH,
     dataset_path as config_dataset_path,
@@ -36,6 +37,7 @@ from project_config import (
 )
 
 MIN_SAMPLES_PER_CLASS = 20
+RANDOM_STATE = 42
 
 
 def load_dataset(dataset_path: Path) -> tuple[np.ndarray, np.ndarray]:
@@ -65,13 +67,47 @@ def load_dataset(dataset_path: Path) -> tuple[np.ndarray, np.ndarray]:
             f"Found only: {list(counts)}"
         )
 
-    X = data[feature_cols].to_numpy(dtype=np.float32)
+    raw = data[feature_cols].to_numpy(dtype=np.float32)
+    X = np.asarray(
+        [normalize_landmarks(row.tolist()) for row in raw],
+        dtype=np.float32,
+    )
     y = data["label"].astype(str).to_numpy()
     return X, y
 
 
+def cap_class_samples(
+    X: np.ndarray,
+    y: np.ndarray,
+    random_state: int = RANDOM_STATE,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Deterministically cap every class to the smallest class count."""
+    counts = Counter(y.tolist())
+    target = min(counts.values())
+    print(
+        f"\nEqualizing every label to the smallest class count: {target} samples "
+        f"(random_state={random_state}):"
+    )
+    rng = np.random.default_rng(random_state)
+    selected_indices: list[np.ndarray] = []
+
+    for label in sorted(set(y.tolist())):
+        indices = np.flatnonzero(y == label)
+        original_count = len(indices)
+        if original_count > target:
+            indices = rng.choice(indices, size=target, replace=False)
+            print(f"  {label}: {original_count} -> {target} (downsampled)")
+        else:
+            print(f"  {label}: {original_count} -> {original_count}")
+        selected_indices.append(np.sort(indices))
+
+    selected = rng.permutation(np.concatenate(selected_indices))
+    return X[selected], y[selected]
+
+
 def train(dataset_path: Path, model_dir: Path) -> None:
     X, y = load_dataset(dataset_path)
+    X, y = cap_class_samples(X, y)
 
     encoder = LabelEncoder()
     y_encoded = encoder.fit_transform(y)
@@ -84,7 +120,7 @@ def train(dataset_path: Path, model_dir: Path) -> None:
         X,
         y_encoded,
         test_size=0.2,
-        random_state=42,
+        random_state=RANDOM_STATE,
         stratify=stratify,
     )
 
@@ -92,8 +128,9 @@ def train(dataset_path: Path, model_dir: Path) -> None:
         n_estimators=300,
         max_depth=None,
         min_samples_leaf=1,
+        class_weight="balanced",
         n_jobs=-1,
-        random_state=42,
+        random_state=RANDOM_STATE,
     )
     model.fit(X_train, y_train)
 
